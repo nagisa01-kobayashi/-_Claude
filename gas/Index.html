@@ -561,7 +561,8 @@ function call(action, payload) {
       google.script.run
         .withSuccessHandler(function (r) { try { resolve(JSON.parse(r)); } catch (e) { reject(e); } })
         .withFailureHandler(function (e) {
-          if (tries < 3 && BUSY_RE.test(String(e && (e.message || e)))) {
+          const em = String(e && (e.message || e));
+          if (tries < 3 && BUSY_RE.test(em) && !/\b401\b/.test(em)) {
             tries++;
             setTimeout(attempt, 700 * tries + Math.random() * 1500);
           } else reject(e);
@@ -573,6 +574,8 @@ function call(action, payload) {
 }
 function errMsg(e) {
   const m = (e && (e.message || e)) + '';
+  // HTTP 401：Googleのログイン状態の問題（アカウントが2つ以上ログインしている、など）
+  if (/\b401\b/.test(m)) return 'ログインの確認ができませんでした（HTTP 401）。Safariで、ログインしているGoogleアカウントを学校のアカウント1つだけにして、開き直してください。';
   return m.replace(/^(Exception|Error):\s*/i, '') || 'エラーが起きました。もう一度試してください。';
 }
 
@@ -953,6 +956,7 @@ function card(p, opt) {
   const labels = [];
   if (p.pick) labels.push('<span class="pick">' + IC.star.replace('<svg', '<svg width="14" height="14"') + '先生のおすすめ</span>');
   if (p.status === 'pending') labels.push('<span class="state">⏳ 先生の確認待ち</span>');
+  if (p.status === 'sending') labels.push('<span class="state" style="color:var(--blue);background:var(--blue-soft)">⏫ 送信中…</span>');
   if (p.status === 'deleted_teacher' || p.status === 'deleted_self' || p.status === 'rejected') labels.push('<span class="state">削除済み</span>');
   if (opt.showType) labels.push('<span class="state" style="color:var(--muted);background:var(--bg2)">' + ({ reflection: '📝 振り返り', tweet: '💬 つぶやき', task: '🎯 学習課題' }[p.type] || '') + '</span>');
   p.skills.forEach(function (s) { labels.push('<span class="pill">' + esc(s) + '</span>'); });
@@ -984,7 +988,7 @@ function card(p, opt) {
         (interactive ? '<button class="name" data-act="profile" data-uid="' + a.id + '">' + esc(displayName(a)) + '</button>' : '<span class="name">' + esc(displayName(a)) + '</span>') +
         (a.teacher ? '<span class="tbadge">先生</span>' : '') +
         '<span class="meta">' + meta + '</span>' +
-        (interactive && !opt.noMenu ? '<button class="icon-btn more" data-act="menu" data-id="' + p.id + '" aria-label="メニュー">' + IC.more + '</button>' : '') +
+        (interactive && !opt.noMenu && p.status !== 'sending' ? '<button class="icon-btn more" data-act="menu" data-id="' + p.id + '" aria-label="メニュー">' + IC.more + '</button>' : '') +
       '</div>' +
       (labels.length ? '<div class="label-row">' + labels.join('') + '</div>' : '') +
       body +
@@ -1033,6 +1037,8 @@ function applyFeed(r, force) {
   {
     const prevTop = S.feed && S.feed.posts.length ? Math.max.apply(null, S.feed.posts.map(function (p) { return p.createdAt; })) : 0;
     const hadFeed = !!S.feed;
+    // 送信中の投稿は、届くまでタイムラインに残しておく
+    if (S.sending && S.sending.length) r.posts = S.sending.filter(function (p) { return p.unitId === S.unitId; }).concat(r.posts);
     S.feed = r; S.ver = r.ver; S.open = r.open; S.suspended = r.suspended;
     S.showCounts = r.showCounts; S.approvalMode = r.approvalMode;
     if (r.badges) S.badges = r.badges;
@@ -1379,6 +1385,46 @@ function composeSkills() {
   if (o && (C.skills.some(isOther) || C._otherOpen)) skills.push('その他：' + o);
   return skills;
 }
+/*
+ * 投稿は、押したらすぐタイムラインに出して画面を閉じ、送信は裏で行う（待たされないように）。
+ * 送れなかったときは、書いた内容を残したまま投稿画面を開き直す。
+ */
+function sendInBackground(skills, task, body) {
+  const saved = Object.assign({}, C, { busy: false, err: '' });
+  const payload = {
+    type: C.type, unitId: S.unitId, groupId: C.target, skills: skills, tags: C.tags.slice(),
+    task: task, body: body, quoteOf: C.quote ? C.quote.id : '', uploadToken: '', level: C.level, taskId: C.taskId
+  };
+  const tmp = {
+    id: 'tmp' + Date.now(), unitId: S.unitId, groupId: C.target, type: C.type, skills: skills, tags: C.tags.slice(),
+    task: task, body: body, level: C.level, createdAt: Date.now(), editedAt: 0, status: 'sending', pick: false,
+    author: { id: S.me.id, name: S.me.name, cls: S.me.cls || '', teacher: S.me.teacher },
+    quote: C.quote || null, hasVideo: false, counts: null, my: {}, mine: true
+  };
+  const wasType = C.type;
+  C = null; closeModal();
+  S.sending = (S.sending || []).concat([tmp]);
+  if (S.feed) S.feed.posts.unshift(tmp);
+  if (S.tab !== wasType) { S.tab = wasType; store.set('tab', wasType); }
+  S.cutoff = 0;
+  if (S.view.name !== 'home') go('home', {}, true); else viewHome();
+  window.scrollTo(0, 0);
+  const done = function () {
+    S.sending = (S.sending || []).filter(function (p) { return p.id !== tmp.id; });
+    if (S.feed) S.feed.posts = S.feed.posts.filter(function (p) { return p.id !== tmp.id; });
+  };
+  call('createPost', payload).then(function (r) {
+    done();
+    toast(r.pending ? '送信しました。先生が確認したら公開されます。' : ({ tweet: 'つぶやきました！', task: S.me.teacher ? '全体の学習課題を出しました！' : '今日の学習課題を立てました！' }[wasType] || '投稿しました！'));
+    S.ver = '';
+    loadFeed(true);
+  }).catch(function (e) {
+    done();
+    if (S.view.name === 'home') { renderTaskBar(); renderList(); }
+    C = saved; C.err = errMsg(e) + '（書いた内容は残っています）';
+    renderCompose();
+  });
+}
 async function submitCompose() {
   if (C.busy) return;
   const L = S.limits;
@@ -1396,6 +1442,7 @@ async function submitCompose() {
     C.err = !skills.length ? '技を選んでください。' : !C.file ? '動画を選んでください。' : C.note.trim().length > L.task ? 'ひとことは' + L.task + '字までです。' : '';
   }
   if (C.err) { renderCompose(); return; }
+  if (!C.editId && C.type !== 'video') { sendInBackground(skills, task, body); return; }
   C.busy = true; renderCompose();
   if (C.type === 'video') {
     try {

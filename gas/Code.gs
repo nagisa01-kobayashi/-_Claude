@@ -319,8 +319,13 @@ const DB = {
     if (this._hdr[name]) return;
     this._hdr[name] = true;
     const cols = SCHEMA[name];
+    // 一度確かめた見出しは覚えておき、書き込みのたびに読み直さない（投稿を速くするため）
+    const ck = 'hdr:' + name + ':' + cols.join(',').length;
+    const cache = CacheService.getScriptCache();
+    if (cache.get(ck)) return;
     const cur = sh.getRange(1, 1, 1, cols.length).getValues()[0];
     if (cols.some(function (c, i) { return cur[i] !== c; })) sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+    cache.put(ck, '1', 21600);
   },
   insert: function (name, obj) {
     const sh = this.sheet(name);
