@@ -38,7 +38,9 @@ const SCHEMA = {
   Achievements: ['userId', 'unitId', 'skill', 'at'],
   Pins: ['userId', 'unitId', 'postId'],
   Evals: ['userId', 'unitId', 'k', 't', 'a', 'memo', 'at', 'byId'],
-  Log: ['id', 'at', 'actorId', 'action', 'postId', 'detail']
+  Log: ['id', 'at', 'actorId', 'action', 'postId', 'detail'],
+  Videos: ['id', 'unitId', 'groupId', 'authorId', 'skill', 'note', 'fileId', 'status', 'advice', 'adviceBy',
+           'adviceAt', 'seenAt', 'tryAt', 'prevId', 'createdAt']
 };
 const JSON_COLS = { value: 1, skills: 1, tags: 1, groups: 1, detail: 1, members: 1 };
 const LEVELS = ['◎', '○', '△'];
@@ -46,9 +48,9 @@ const LEVELS = ['◎', '○', '△'];
 const KEY_COLS = {
   Settings: ['key'], Teachers: ['id'], Students: ['id'], Units: ['id'], Posts: ['id'],
   Reactions: ['postId', 'userId', 'kind'], Reposts: ['postId', 'userId'], Reports: ['id'],
-  Achievements: ['userId', 'unitId', 'skill'], Pins: ['userId', 'unitId'], Evals: ['userId', 'unitId'], Log: ['id']
+  Achievements: ['userId', 'unitId', 'skill'], Pins: ['userId', 'unitId'], Evals: ['userId', 'unitId'], Log: ['id'], Videos: ['id']
 };
-const NUM_COLS = { number: 1, suspended: 1, active: 1, pick: 1, createdAt: 1, editedAt: 1, at: 1 };
+const NUM_COLS = { number: 1, suspended: 1, active: 1, pick: 1, createdAt: 1, editedAt: 1, at: 1, adviceAt: 1, seenAt: 1, tryAt: 1 };
 
 const DEFAULT_GROUPS = [
   { id: 'g1', name: '2-1・2-3', classes: ['2-1', '2-3'] },
@@ -133,7 +135,8 @@ function api(action, payloadJson) {
   const studentActions = {
     feed: feed_, createPost: createPost_, editPost: editPost_, deletePost: deletePost_,
     react: react_, repost: repost_, report: report_, pin: pin_, toggleAchievement: toggleAchievement_,
-    profile: profile_, uploadVideo: uploadVideo_, badges: badges_, guestLogout: guestLogout_
+    profile: profile_, uploadVideo: uploadVideo_, badges: badges_, guestLogout: guestLogout_,
+    submitVideo: submitVideo_, myVideos: myVideos_, videoTry: videoTry_
   };
   const teacherActions = {
     setPick: setPick_, teacherDelete: teacherDelete_, setSuspended: setSuspended_,
@@ -142,7 +145,8 @@ function api(action, payloadJson) {
     evalList: evalList_, evalStudent: evalStudent_, saveEval: saveEval_, exportEval: exportEval_,
     saveUnit: saveUnit_, importStudents: importStudents_, listStudents: listStudents_,
     saveTeacher: saveTeacher_, removeTeacher: removeTeacher_, removeStudent: removeStudent_,
-    guestInfo: guestInfo_, guestRegenerate: guestRegenerate_
+    guestInfo: guestInfo_, guestRegenerate: guestRegenerate_,
+    videoQueue: videoQueue_, videoDetail: videoDetail_, adviseVideo: adviseVideo_, saveAdviceTemplates: saveAdviceTemplates_
   };
   let fn = studentActions[action];
   if (!fn && me.teacher) fn = teacherActions[action];
@@ -270,7 +274,21 @@ const DB = {
     }
     return this._ss;
   },
-  sheet: function (name) { return this.ss().getSheetByName(name); },
+  sheet: function (name) {
+    let sh = this.ss().getSheetByName(name);
+    if (!sh && SCHEMA[name]) {
+      // 新しい版で増えたシートは、最初に使うときに自動で作る
+      try {
+        sh = this.ss().insertSheet(name);
+        sh.getRange(1, 1, 1, SCHEMA[name].length).setValues([SCHEMA[name]]);
+        sh.setFrozenRows(1);
+      } catch (e) {
+        // 同時にほかの人が作っていた場合
+        sh = this.ss().getSheetByName(name);
+      }
+    }
+    return sh;
+  },
   all: function (name) {
     if (this._memo[name]) return this._memo[name];
     const cols = SCHEMA[name];
@@ -863,16 +881,20 @@ function feed_(me, d) {
     showCounts: st.showCounts !== false,
     approvalMode: !!st.approvalMode,
     units: visibleUnits_(me),
-    badges: me.teacher ? badges_(me) : null
+    badges: badges_(me)
   };
 }
 
 /** 先生の画面のお知らせ数（通報・承認待ち） */
 function badges_(me) {
-  if (!me.teacher) return {};
+  if (!me.teacher) {
+    // 生徒：まだ読んでいない先生のアドバイスの数
+    return { advice: DB.all('Videos').filter(function (v) { return v.authorId === me.id && v.status === 'advised' && !v.seenAt; }).length };
+  }
   return {
     reports: DB.all('Reports').filter(function (r) { return r.status === 'open'; }).length,
-    pending: DB.all('Posts').filter(function (p) { return p.status === 'pending'; }).length
+    pending: DB.all('Posts').filter(function (p) { return p.status === 'pending'; }).length,
+    videos: DB.all('Videos').filter(function (v) { return v.status === 'open'; }).length
   };
 }
 
@@ -1116,6 +1138,162 @@ function uploadVideo_(me, d) {
   const token = Utilities.getUuid();
   CacheService.getScriptCache().put('up:' + me.id + ':' + token, file.getId(), 21600);
   return { token: token };
+}
+
+/* ------------------------------------------------------------------ */
+/*  動画の提出箱（先生がアドバイスを返す）                                   */
+/* ------------------------------------------------------------------ */
+
+function videoView_(v, users, teacher) {
+  const a = users[v.authorId] || { id: v.authorId, name: '（退会）' };
+  const o = {
+    id: v.id, unitId: v.unitId, skill: v.skill, note: v.note, status: v.status, advice: v.advice,
+    adviceAt: v.adviceAt, adviceBy: v.adviceBy ? authorView_(users, v.adviceBy) : null,
+    seen: !!v.seenAt, tried: !!v.tryAt, prevId: v.prevId, createdAt: v.createdAt,
+    author: { id: a.id, name: a.name, cls: a.cls || '', number: a.number || 0 }
+  };
+  if (teacher) {
+    o.url = 'https://drive.google.com/file/d/' + v.fileId + '/view';
+    o.preview = 'https://drive.google.com/file/d/' + v.fileId + '/preview';
+  }
+  return o;
+}
+
+function submitVideo_(me, d) {
+  if (me.teacher) throw new Error('動画の提出は生徒用の機能です。');
+  return withLock_(function () {
+    const st = settings_();
+    const unit = findUnit_(d.unitId);
+    const meRow = DB.all('Students').filter(function (s) { return s.id === me.id; })[0];
+    if (!unit || !inUnit_(unit, meRow)) throw new Error('この単元には提出できません。');
+    if (!unit.active) throw new Error('この単元は終了しているため、提出できません。');
+    if (meRow.suspended) throw new Error('いまは提出できません。先生に確認してください。');
+    if (!isOpen_(st, meRow.groupId)) throw new Error('いまは提出の受付時間外です。');
+    const skill = clean_(d.skill);
+    if (!skill || (unitSkills_(unit).indexOf(skill) < 0 && !(skill.indexOf('その他：') === 0 && skill.length <= APP.OTHER_SKILL_MAX + 4))) {
+      throw new Error('技を選んでください。');
+    }
+    const note = clean_(d.note);
+    if (note.length > APP.TASK_MAX) throw new Error('ひとことは' + APP.TASK_MAX + '字までです。');
+    const hit = ngCheck_(note + '\n' + skill);
+    if (hit) {
+      log_(me.id, 'blocked', '', { text: note, word: hit });
+      throw new Error(APP.NG_MESSAGE);
+    }
+    const fileId = CacheService.getScriptCache().get('up:' + me.id + ':' + d.uploadToken) || '';
+    if (!fileId) throw new Error('動画の送信が確認できませんでした。もう一度試してください。');
+    let prevId = '';
+    if (d.prevId) {
+      const pv = DB.all('Videos').filter(function (v) { return v.id === d.prevId && v.authorId === me.id; })[0];
+      if (pv) prevId = pv.id;
+    }
+    const v = {
+      id: newId_('v'), unitId: unit.id, groupId: meRow.groupId, authorId: me.id, skill: skill, note: note,
+      fileId: fileId, status: 'open', advice: '', adviceBy: '', adviceAt: 0, seenAt: 0, tryAt: 0,
+      prevId: prevId, createdAt: Date.now()
+    };
+    DB.insert('Videos', v);
+    if (me.guest) log_(me.id, 'guest_post', '', { name: me.name, cls: me.cls, video: true });
+    return { ok: true, id: v.id };
+  });
+}
+
+/** 生徒の提出箱。開いたら、届いたアドバイスを「読んだ」にする */
+function myVideos_(me, d) {
+  const users = userMap_();
+  const mine = DB.all('Videos').filter(function (v) { return v.authorId === me.id && (!d.unitId || v.unitId === d.unitId); })
+    .sort(function (a, b) { return b.createdAt - a.createdAt; });
+  const out = mine.map(function (v) { return videoView_(v, users, false); });
+  const unseen = mine.filter(function (v) { return v.status === 'advised' && !v.seenAt; });
+  if (unseen.length) {
+    withLock_(function () {
+      DB.all('Videos').filter(function (v) { return v.authorId === me.id && v.status === 'advised' && !v.seenAt; })
+        .forEach(function (v) { v.seenAt = Date.now(); DB.update('Videos', v); });
+    });
+  }
+  return { videos: out };
+}
+
+function videoTry_(me, d) {
+  return withLock_(function () {
+    const v = DB.all('Videos').filter(function (x) { return x.id === d.id && x.authorId === me.id; })[0];
+    if (!v) throw new Error('動画が見つかりません。');
+    v.tryAt = Date.now();
+    DB.update('Videos', v);
+    return { ok: true };
+  });
+}
+
+function videoQueue_(me, d) {
+  const users = userMap_();
+  const ids = {};
+  studentsOfUnit_(d.groupId, d.unitId).forEach(function (s) { ids[s.id] = true; });
+  const list = DB.all('Videos').filter(function (v) {
+    return v.unitId === d.unitId && ids[v.authorId] && (d.filter !== 'open' || v.status === 'open');
+  }).sort(function (a, b) {
+    if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+    return a.status === 'open' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt;
+  });
+  return { videos: list.map(function (v) { return videoView_(v, users, true); }) };
+}
+
+/** 先生が動画を確認するときに、同じ日の学習課題・振り返りや、前の動画も一緒に返す */
+function videoDetail_(me, d) {
+  const v = DB.all('Videos').filter(function (x) { return x.id === d.id; })[0];
+  if (!v) throw new Error('動画が見つかりません。');
+  const users = userMap_();
+  const idx = reactionIndex_();
+  const byId = {};
+  DB.all('Posts').forEach(function (p) { byId[p.id] = p; });
+  const st = settings_();
+  const day = dayKey_(v.createdAt);
+  const own = DB.all('Posts').filter(function (p) {
+    return p.authorId === v.authorId && p.unitId === v.unitId && p.status === 'published' && (p.type === 'task' || p.type === 'reflection');
+  }).sort(function (a, b) { return a.createdAt - b.createdAt; });
+  let posts = own.filter(function (p) { return dayKey_(p.createdAt) === day; });
+  let sameDay = true;
+  if (!posts.length) {
+    // 同じ日がなければ、その前の直近の振り返り
+    const before = own.filter(function (p) { return p.type === 'reflection' && p.createdAt <= v.createdAt; });
+    posts = before.slice(-1);
+    sameDay = false;
+  }
+  const history = DB.all('Videos').filter(function (x) {
+    return x.authorId === v.authorId && x.unitId === v.unitId && x.id !== v.id && (x.skill === v.skill || x.id === v.prevId);
+  }).sort(function (a, b) { return a.createdAt - b.createdAt; });
+  const templates = (st.adviceTemplates || {})[v.skill] || [];
+  return {
+    video: videoView_(v, users, true),
+    posts: personalize_(posts.map(function (p) { return postBase_(p, users, idx, byId); }), me, st),
+    sameDay: sameDay,
+    history: history.map(function (x) { return videoView_(x, users, true); }),
+    templates: templates
+  };
+}
+
+function adviseVideo_(me, d) {
+  return withLock_(function () {
+    const v = DB.all('Videos').filter(function (x) { return x.id === d.id; })[0];
+    if (!v) throw new Error('動画が見つかりません。');
+    const advice = clean_(d.advice);
+    if (!advice) throw new Error('アドバイスを書いてください。');
+    if (advice.length > 400) throw new Error('アドバイスは400字までです。');
+    v.advice = advice; v.adviceBy = me.id; v.adviceAt = Date.now(); v.status = 'advised'; v.seenAt = 0;
+    DB.update('Videos', v);
+    return { ok: true };
+  });
+}
+
+/** 技ごとのアドバイス定型文 */
+function saveAdviceTemplates_(me, d) {
+  return withLock_(function () {
+    const all = settings_().adviceTemplates || {};
+    const list = (Array.isArray(d.list) ? d.list : []).map(function (x) { return clean_(x); }).filter(String)
+      .filter(function (x, i, arr) { return arr.indexOf(x) === i; }).slice(0, 30);
+    all[clean_(d.skill)] = list;
+    putSetting_('adviceTemplates', all);
+    return { ok: true, templates: list };
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1441,7 +1619,8 @@ function statsFor_(sid, unitId, idx) {
     })(),
     achievements: DB.all('Achievements').filter(function (a) { return a.userId === sid && a.unitId === unitId; })
       .map(function (a) { return a.skill; }).filter(function (k, i, arr) { return arr.indexOf(k) === i; }).length,
-    videos: posts.filter(function (p) { return !!p.videoId; }).length
+    videos: posts.filter(function (p) { return !!p.videoId; }).length +
+      DB.all('Videos').filter(function (v) { return v.authorId === sid && v.unitId === unitId; }).length
   };
 }
 
@@ -1491,7 +1670,9 @@ function evalStudent_(me, d) {
       .map(function (a) { return a.skill; }),
     skills: unit ? unit.skills : [],
     stats: statsFor_(s.id, d.unitId, idx),
-    ev: evalOf_(s.id, d.unitId)
+    ev: evalOf_(s.id, d.unitId),
+    videoBox: DB.all('Videos').filter(function (v) { return v.authorId === s.id && v.unitId === d.unitId; })
+      .sort(function (a, b) { return a.createdAt - b.createdAt; }).map(function (v) { return videoView_(v, users, true); })
   };
 }
 
