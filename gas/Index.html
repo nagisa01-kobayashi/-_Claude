@@ -435,6 +435,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .vrow { display: flex; gap: 12px; align-items: center; width: 100%; padding: 12px 4px; border-bottom: 1px solid var(--line); }
 .vrow:hover { background: var(--hover); }
 .vplayer { position: relative; width: 100%; padding-top: 56.25%; background: #000; border-radius: 14px; overflow: hidden; }
+.vplayer.tall { padding-top: 0; height: 62vh; min-height: 320px; }
 .vplayer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .vbox { background: #000; border-radius: 14px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 260px; color: #fff; }
 .vbox video { display: block; width: 100%; max-height: 62vh; background: #000; }
@@ -2006,7 +2007,7 @@ function playerHtml(v) {
   let h = '<div class="vctl"><div class="seg"><button class="' + (mode === 'orig' ? 'on' : '') + '" data-act="vmode" data-m="orig">高画質（元の動画）</button>' +
     '<button class="' + (mode === 'drive' ? 'on' : '') + '" data-act="vmode" data-m="drive">軽い再生（画質自動）</button></div></div>';
   if (mode === 'drive') {
-    return h + '<div class="vplayer"><iframe src="' + esc(v.preview) + '" allow="autoplay" allowfullscreen></iframe></div>' +
+    return h + '<div class="vplayer tall"><iframe src="' + esc(v.preview) + '" allow="autoplay" allowfullscreen></iframe></div>' +
       '<p class="note">Googleドライブのプレーヤーです。通信の状態に合わせて画質が自動で変わります。出された直後や、iPadの設定によっては再生できないことがあります。そのときは「高画質」に戻してください。</p>';
   }
   const rate = VD.rate || 1;
