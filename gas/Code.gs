@@ -146,7 +146,8 @@ function api(action, payloadJson) {
     saveUnit: saveUnit_, importStudents: importStudents_, listStudents: listStudents_,
     saveTeacher: saveTeacher_, removeTeacher: removeTeacher_, removeStudent: removeStudent_,
     guestInfo: guestInfo_, guestRegenerate: guestRegenerate_,
-    videoQueue: videoQueue_, videoDetail: videoDetail_, adviseVideo: adviseVideo_, saveAdviceTemplates: saveAdviceTemplates_
+    videoQueue: videoQueue_, videoDetail: videoDetail_, adviseVideo: adviseVideo_, saveAdviceTemplates: saveAdviceTemplates_,
+    videoData: videoData_
   };
   let fn = studentActions[action];
   if (!fn && me.teacher) fn = teacherActions[action];
@@ -1274,6 +1275,26 @@ function videoDetail_(me, d) {
     history: history.map(function (x) { return videoView_(x, users, true); }),
     templates: templates
   };
+}
+
+/**
+ * 先生の画面で再生するために、元の動画ファイル（いちばん高い画質）をそのまま渡す。
+ * Googleドライブの埋め込みプレーヤーは iPad の Safari で再生できないことがあるため。
+ */
+function videoData_(me, d) {
+  let fileId = '';
+  const v = DB.all('Videos').filter(function (x) { return x.id === d.id; })[0];
+  if (v) fileId = v.fileId;
+  else {
+    // 以前の、振り返りに付けて出された動画
+    const p = findPost_(d.id);
+    if (p && p.videoId) fileId = p.videoId;
+  }
+  if (!fileId) throw new Error('動画が見つかりません。');
+  const blob = DriveApp.getFileById(fileId).getBlob();
+  const bytes = blob.getBytes();
+  if (bytes.length > APP.VIDEO_MAX_BYTES * 1.2) throw new Error('動画が大きすぎて、ここでは再生できません。「ドライブで開く」で見てください。');
+  return { mime: blob.getContentType() || 'video/quicktime', size: bytes.length, data: Utilities.base64Encode(bytes) };
 }
 
 function adviseVideo_(me, d) {

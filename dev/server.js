@@ -141,12 +141,20 @@ const ctx = vm.createContext({
     formatDate,
     getUuid: () => crypto.randomUUID(),
     base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
+    base64Encode: (b) => Buffer.from(b).toString('base64'),
     newBlob: (bytes, mime, name) => ({ bytes, mime, name })
   },
   DriveApp: {
     getFileById: () => ({ getParents: () => { let done = false; return { hasNext: () => !done, next: () => { done = true; return folder('root', 'root'); } }; } }),
     createFolder: (n) => folder('folder-' + crypto.randomUUID().slice(0, 8), n),
-    getFolderById: (id) => folder(id, id)
+    getFolderById: (id) => folder(id, id),
+    getFileById: (id) => {
+      const f = (fs.existsSync(VIDEO_DIR) ? fs.readdirSync(VIDEO_DIR) : []).find((n) => n.startsWith(id + '_'));
+      if (!f) return { getParents: () => { let done = false; return { hasNext: () => !done, next: () => { done = true; return folder('root', 'root'); } }; } };
+      const buf = fs.readFileSync(path.join(VIDEO_DIR, f));
+      return { getBlob: () => ({ getBytes: () => Array.from(buf), getContentType: () => (f.endsWith('.webm') ? 'video/webm' : 'video/quicktime') }),
+        getParents: () => { let done = false; return { hasNext: () => !done, next: () => { done = true; return folder('root', 'root'); } }; } };
+    }
   },
   HtmlService: {}
 });

@@ -436,6 +436,11 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .vrow:hover { background: var(--hover); }
 .vplayer { position: relative; width: 100%; padding-top: 56.25%; background: #000; border-radius: 14px; overflow: hidden; }
 .vplayer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.vbox { background: #000; border-radius: 14px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 260px; color: #fff; }
+.vbox video { display: block; width: 100%; max-height: 62vh; background: #000; }
+.vbox .loading { color: #cfd9de; }
+.vctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 4px; }
+.vctl .seg button { font-size: 13px; }
 .post.hl { border-color: var(--blue) !important; box-shadow: 0 0 0 2px var(--blue-soft); }
 .ck-no { color: var(--danger); font-weight: 800; font-size: 12px; background: var(--danger-bg); border-radius: 6px; padding: 1px 6px; }
 .mem-cls { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; }
@@ -1931,7 +1936,7 @@ function videoCard(v, teacher) {
     (v.prevId ? '<span class="state" style="color:var(--muted);background:var(--bg2)">🔁 再提出</span>' : '') +
     '<span class="note" style="margin:0">' + stamp(v.createdAt) + '</span></div>';
   if (v.note) h += '<div class="text">「' + nl(v.note) + '」</div>';
-  if (teacher && v.url) h += '<a class="video-chip" href="' + esc(v.url) + '" target="_blank" rel="noopener">🎥 動画を開く</a>';
+  if (teacher && v.url) h += '<button class="video-chip" style="color:var(--blue);background:var(--blue-soft)" data-act="vopen" data-id="' + v.id + '">🎥 動画を見る</button>';
   if (v.advice) {
     h += '<div class="advice"><div class="k">💬 ' + esc(v.adviceBy ? displayName(v.adviceBy) : '先生') + 'からのアドバイス・' + stamp(v.adviceAt) + '</div>' + nl(v.advice) + '</div>';
   }
@@ -1994,7 +1999,59 @@ async function openVideo(id) {
     renderVideo();
   } catch (e) { closeModal(); toast(errMsg(e), true); }
 }
+/* ---------- 動画プレーヤー ---------- */
+S.vblob = S.vblob || {};
+function playerHtml(v) {
+  const mode = VD.mode || 'orig';
+  let h = '<div class="vctl"><div class="seg"><button class="' + (mode === 'orig' ? 'on' : '') + '" data-act="vmode" data-m="orig">高画質（元の動画）</button>' +
+    '<button class="' + (mode === 'drive' ? 'on' : '') + '" data-act="vmode" data-m="drive">軽い再生（画質自動）</button></div></div>';
+  if (mode === 'drive') {
+    return h + '<div class="vplayer"><iframe src="' + esc(v.preview) + '" allow="autoplay" allowfullscreen></iframe></div>' +
+      '<p class="note">Googleドライブのプレーヤーです。通信の状態に合わせて画質が自動で変わります。出された直後や、iPadの設定によっては再生できないことがあります。そのときは「高画質」に戻してください。</p>';
+  }
+  const rate = VD.rate || 1;
+  return h + '<div class="vbox" id="vp"></div>' +
+    '<div class="vctl"><span class="note" style="margin:0">速さ</span><div class="seg">' + [0.25, 0.5, 1].map(function (x) {
+      return '<button class="' + (rate === x ? 'on' : '') + '" data-act="vrate" data-r="' + x + '">' + (x === 1 ? 'ふつう' : x === 0.5 ? '1/2' : '1/4') + '</button>';
+    }).join('') + '</div>' +
+    '<button class="btn line sm" data-act="vstep" data-d="-1">◀ コマ戻し</button><button class="btn line sm" data-act="vstep" data-d="1">コマ送り ▶</button>' +
+    '<button class="btn line sm' + (VD.loop ? '" style="background:var(--blue);color:#fff;border-color:var(--blue)' : '') + '" data-act="vloop">🔁 くり返し' + (VD.loop ? '中' : '') + '</button></div>';
+}
+function mountPlayer() {
+  if (!VD || (VD.mode || 'orig') !== 'orig') return;
+  const box = $('#vp');
+  if (!box) return;
+  const id = VD.data.video.id;
+  const url = S.vblob[id];
+  if (!url) {
+    box.innerHTML = '<div class="loading"><div class="spinner"></div>' + (VD.loadErr ? esc(VD.loadErr) : '動画を読み込み中…（10秒ほどかかることがあります）') + '</div>';
+    if (!VD.loadErr && !VD.loading) loadVideoData(id);
+    return;
+  }
+  box.innerHTML = '<video playsinline controls preload="auto" src="' + url + '"></video>';
+  const el = box.querySelector('video');
+  el.playbackRate = VD.rate || 1;
+  el.loop = !!VD.loop;
+  el.addEventListener('loadedmetadata', function () { if (VD && VD.t) el.currentTime = VD.t; el.playbackRate = (VD && VD.rate) || 1; });
+}
+async function loadVideoData(id) {
+  VD.loading = true;
+  try {
+    const r = await call('videoData', { id: id });
+    const blob = await (await fetch('data:' + r.mime + ';base64,' + r.data)).blob();
+    // 覚えておくのは最近の5本まで（iPadのメモリを使いすぎないように）
+    const keys = Object.keys(S.vblob);
+    if (keys.length >= 5) { URL.revokeObjectURL(S.vblob[keys[0]]); delete S.vblob[keys[0]]; }
+    S.vblob[id] = URL.createObjectURL(blob);
+  } catch (e) {
+    if (VD && VD.data && VD.data.video.id === id) VD.loadErr = errMsg(e) + ' 「軽い再生」か「ドライブで開く」を試してください。';
+  }
+  if (VD && VD.data && VD.data.video.id === id) { VD.loading = false; mountPlayer(); }
+}
+function playerEl() { return $('#vp video'); }
 function renderVideo() {
+  const cur = playerEl();
+  if (cur) { VD.t = cur.currentTime; }
   const r = VD.data, v = r.video;
   const q = S.vqueue || [];
   const i = q.findIndex(function (x) { return x.id === v.id; });
@@ -2006,7 +2063,7 @@ function renderVideo() {
   const html = '<div class="sheet-head"><button class="icon-btn" data-act="close">' + IC.close + '</button><h2>' + esc(clsNo(v.author)) + ' ' + esc(v.author.name) + '・' + esc(v.skill) + '</h2>' +
     '<button class="btn line sm" data-act="vnav" data-d="-1"' + (i <= 0 ? ' disabled' : '') + '>← 前</button><button class="btn line sm" data-act="vnav" data-d="1"' + (i < 0 || i >= q.length - 1 ? ' disabled' : '') + '>次 →</button></div>' +
     '<div class="sheet-body"><div class="ev-layout"><div style="min-width:0">' +
-      '<div class="vplayer"><iframe src="' + esc(v.preview) + '" allow="autoplay" allowfullscreen></iframe></div>' +
+      playerHtml(v) +
       '<div class="btn-row" style="margin:6px 0 10px"><span class="note" style="margin:0">' + stamp(v.createdAt) + ' 提出</span><a class="btn line sm" href="' + esc(v.url) + '" target="_blank" rel="noopener">ドライブで開く</a></div>' +
       (v.note ? '<div class="advice" style="background:var(--bg2);border-color:var(--line2)"><div class="k">生徒のひとこと</div>' + nl(v.note) + '</div>' : '') +
       '<div class="mat-h">' + (r.sameDay ? '同じ日の学習課題・振り返り' : '直近の振り返り（同じ日の投稿はありません）') + '</div>' + posts +
@@ -2023,6 +2080,7 @@ function renderVideo() {
       '<button class="btn line lg" style="margin-top:8px" data-act="vsendnext"' + (VD.busy || i < 0 || i >= q.length - 1 ? ' disabled' : '') + '>送って次の動画へ</button>' +
     '</div></div></div>';
   showModal(html, { wide: true, keep: true });
+  mountPlayer();
 }
 async function sendAdvice(next) {
   if (!VD || VD.busy) return;
@@ -2410,6 +2468,15 @@ document.addEventListener('click', async function (ev) {
     case 'vresub': { const v = (S.vids || {})[d('id')]; openCompose({ type: 'video', prevId: d('id') }); if (C && v) { C.skills = isOther(v.skill) ? [] : [v.skill]; renderCompose(); } return; }
     case 'vfilter': S.view.vf = d('f'); viewVideos(); return;
     case 'vopen': openVideo(d('id')); return;
+    case 'vmode': { const cur = playerEl(); if (cur) VD.t = cur.currentTime; VD.mode = d('m'); renderVideo(); return; }
+    case 'vrate': {
+      VD.rate = Number(d('r'));
+      const v1 = playerEl(); if (v1) v1.playbackRate = VD.rate;
+      el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === el); });
+      return;
+    }
+    case 'vstep': { const v2 = playerEl(); if (v2) { v2.pause(); v2.currentTime = Math.max(0, v2.currentTime + Number(d('d')) / 30); } return; }
+    case 'vloop': { VD.loop = !VD.loop; const v3 = playerEl(); if (v3) v3.loop = VD.loop; const t = v3 ? v3.currentTime : 0; VD.t = t; renderVideo(); return; }
     case 'vnav': { const q = S.vqueue || []; const i = q.findIndex(function (x) { return x.id === VD.id; }); const n = q[i + Number(d('d'))]; if (n) openVideo(n.id); return; }
     case 'vsend': sendAdvice(false); return;
     case 'vsendnext': sendAdvice(true); return;
