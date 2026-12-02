@@ -1932,7 +1932,7 @@ function evNav(d) {
 function videoCard(v, teacher) {
   const st = v.status === 'advised'
     ? '<span class="state" style="color:var(--c-dekita);background:var(--c-dekita-bg)">💬 アドバイスあり</span>'
-    : '<span class="state">⏳ ' + (teacher ? '未確認' : '先生が確認中') + '</span>';
+    : '<span class="state">' + (teacher ? '⏳ 未確認' : '📮 提出ずみ') + '</span>';
   let h = '<div class="vcard"><div class="label-row" style="margin:0 0 4px">' + st + '<span class="pill">' + esc(v.skill) + '</span>' +
     (v.prevId ? '<span class="state" style="color:var(--muted);background:var(--bg2)">🔁 再提出</span>' : '') +
     '<span class="note" style="margin:0">' + stamp(v.createdAt) + '</span></div>';
