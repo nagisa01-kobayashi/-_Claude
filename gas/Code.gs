@@ -40,7 +40,8 @@ const SCHEMA = {
   Evals: ['userId', 'unitId', 'k', 't', 'a', 'memo', 'at', 'byId'],
   Log: ['id', 'at', 'actorId', 'action', 'postId', 'detail'],
   Videos: ['id', 'unitId', 'groupId', 'authorId', 'skill', 'note', 'fileId', 'status', 'advice', 'adviceBy',
-           'adviceAt', 'seenAt', 'tryAt', 'prevId', 'createdAt']
+           'adviceAt', 'seenAt', 'tryAt', 'prevId', 'createdAt'],
+  Feedbacks: ['id', 'postId', 'unitId', 'groupId', 'authorId', 'body', 'byId', 'at', 'seenAt', 'nextTaskId']
 };
 const JSON_COLS = { value: 1, skills: 1, tags: 1, groups: 1, detail: 1, members: 1 };
 const LEVELS = ['◎', '○', '△'];
@@ -48,7 +49,8 @@ const LEVELS = ['◎', '○', '△'];
 const KEY_COLS = {
   Settings: ['key'], Teachers: ['id'], Students: ['id'], Units: ['id'], Posts: ['id'],
   Reactions: ['postId', 'userId', 'kind'], Reposts: ['postId', 'userId'], Reports: ['id'],
-  Achievements: ['userId', 'unitId', 'skill'], Pins: ['userId', 'unitId'], Evals: ['userId', 'unitId'], Log: ['id'], Videos: ['id']
+  Achievements: ['userId', 'unitId', 'skill'], Pins: ['userId', 'unitId'], Evals: ['userId', 'unitId'], Log: ['id'], Videos: ['id'],
+  Feedbacks: ['id']
 };
 const NUM_COLS = { number: 1, suspended: 1, active: 1, pick: 1, createdAt: 1, editedAt: 1, at: 1, adviceAt: 1, seenAt: 1, tryAt: 1 };
 
@@ -136,7 +138,8 @@ function api(action, payloadJson) {
     feed: feed_, createPost: createPost_, editPost: editPost_, deletePost: deletePost_,
     react: react_, repost: repost_, report: report_, pin: pin_, toggleAchievement: toggleAchievement_,
     profile: profile_, uploadVideo: uploadVideo_, badges: badges_, guestLogout: guestLogout_,
-    submitVideo: submitVideo_, myVideos: myVideos_, videoTry: videoTry_
+    submitVideo: submitVideo_, myVideos: myVideos_, videoTry: videoTry_,
+    myFeedback: myFeedback_
   };
   const teacherActions = {
     setPick: setPick_, teacherDelete: teacherDelete_, setSuspended: setSuspended_,
@@ -147,7 +150,8 @@ function api(action, payloadJson) {
     saveTeacher: saveTeacher_, removeTeacher: removeTeacher_, removeStudent: removeStudent_,
     guestInfo: guestInfo_, guestRegenerate: guestRegenerate_,
     videoQueue: videoQueue_, videoDetail: videoDetail_, adviseVideo: adviseVideo_, saveAdviceTemplates: saveAdviceTemplates_,
-    videoData: videoData_
+    videoData: videoData_,
+    fbQueue: fbQueue_, fbDetail: fbDetail_, sendFeedback: sendFeedback_, saveFbTemplates: saveFbTemplates_
   };
   let fn = studentActions[action];
   if (!fn && me.teacher) fn = teacherActions[action];
@@ -895,7 +899,13 @@ function feed_(me, d) {
 function badges_(me) {
   if (!me.teacher) {
     // 生徒：まだ読んでいない先生のアドバイスの数
-    return { advice: DB.all('Videos').filter(function (v) { return v.authorId === me.id && v.status === 'advised' && !v.seenAt; }).length };
+    const fbs = DB.all('Feedbacks').filter(function (f) { return f.authorId === me.id; });
+    return {
+      advice: DB.all('Videos').filter(function (v) { return v.authorId === me.id && v.status === 'advised' && !v.seenAt; }).length,
+      fb: fbs.filter(function (f) { return !f.seenAt; }).length,
+      // 単元ごとに、まだ次の学習課題につなげていない、いちばん新しいフィードバック
+      fbOpen: latestOpenFb_(fbs)
+    };
   }
   return {
     reports: DB.all('Reports').filter(function (r) { return r.status === 'open'; }).length,
@@ -989,6 +999,10 @@ function createPost_(me, d) {
       status: status, pick: 0, createdAt: Date.now(), editedAt: 0, level: v.level, taskId: taskId
     };
     DB.insert('Posts', p);
+    if (type === 'task' && d.fbId && !me.teacher) {
+      const fb = DB.all('Feedbacks').filter(function (f) { return f.id === d.fbId && f.authorId === me.id; })[0];
+      if (fb && !fb.nextTaskId) { fb.nextTaskId = p.id; if (!fb.seenAt) fb.seenAt = Date.now(); DB.update('Feedbacks', fb); }
+    }
     if (me.guest) log_(me.id, 'guest_post', p.id, { name: me.name, cls: me.cls });
     bumpGroup_(gid);
     return { ok: true, id: p.id, pending: status === 'pending' };
@@ -1318,6 +1332,156 @@ function saveAdviceTemplates_(me, d) {
       .filter(function (x, i, arr) { return arr.indexOf(x) === i; }).slice(0, 30);
     all[clean_(d.skill)] = list;
     putSetting_('adviceTemplates', all);
+    return { ok: true, templates: list };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  振り返りへのフィードバック（その生徒と先生だけが見られる）                 */
+/* ------------------------------------------------------------------ */
+
+const FB_MAX = 400;
+const DEFAULT_FB_TEMPLATES = [
+  'なぜそう思ったのかな？ 理由も書けるともっといいね。',
+  'どこを意識したら、うまくいったのかな？',
+  'できたときと、できなかったときの違いは何だろう？',
+  '友だちのつぶやきで、使えそうなコツはあったかな？',
+  '次は、どこをどうしてみる？ 次の学習課題にしてみよう。',
+  'よく考えて書けています。その気づきを次の学習課題につなげよう。'
+];
+
+function latestOpenFb_(fbs) {
+  if (!fbs.some(function (f) { return !f.nextTaskId; })) return [];
+  const byUnit = {};
+  fbs.forEach(function (f) {
+    if (f.nextTaskId) return;
+    if (!byUnit[f.unitId] || byUnit[f.unitId].at < f.at) byUnit[f.unitId] = f;
+  });
+  const users = userMap_();
+  const posts = {};
+  DB.all('Posts').forEach(function (p) { posts[p.id] = p; });
+  return Object.keys(byUnit).map(function (k) { return fbView_(byUnit[k], users, posts); }).filter(Boolean);
+}
+
+function fbView_(f, users, posts) {
+  const p = posts[f.postId];
+  if (!p || (p.status !== 'published' && p.status !== 'pending')) return null;
+  const nt = f.nextTaskId ? posts[f.nextTaskId] : null;
+  return {
+    id: f.id, postId: f.postId, unitId: f.unitId, body: f.body, at: f.at, seen: !!f.seenAt,
+    by: authorView_(users, f.byId),
+    post: { task: p.task, body: p.body, level: p.level || '', skills: p.skills || [], createdAt: p.createdAt },
+    nextTask: nt && nt.status !== 'deleted_self' && nt.status !== 'deleted_teacher' ? { id: nt.id, task: nt.task, createdAt: nt.createdAt } : null
+  };
+}
+
+/** 生徒：自分に届いたフィードバック。開いたら「読んだ」にする */
+function myFeedback_(me, d) {
+  const users = userMap_();
+  const posts = {};
+  DB.all('Posts').forEach(function (p) { posts[p.id] = p; });
+  const mine = DB.all('Feedbacks').filter(function (f) { return f.authorId === me.id && (!d.unitId || f.unitId === d.unitId); })
+    .sort(function (a, b) { return b.at - a.at; });
+  const out = mine.map(function (f) { return fbView_(f, users, posts); }).filter(Boolean);
+  if (mine.some(function (f) { return !f.seenAt; })) {
+    withLock_(function () {
+      DB.all('Feedbacks').filter(function (f) { return f.authorId === me.id && !f.seenAt; })
+        .forEach(function (f) { f.seenAt = Date.now(); DB.update('Feedbacks', f); });
+    });
+  }
+  return { feedbacks: out };
+}
+
+/** 先生：振り返りの一覧（日ごと・名簿順） */
+function fbQueue_(me, d) {
+  const users = userMap_();
+  const order = {};
+  studentsOfUnit_(d.groupId, d.unitId).forEach(function (s, i) { order[s.id] = i + 1; });
+  const refl = DB.all('Posts').filter(function (p) {
+    return p.unitId === d.unitId && p.type === 'reflection' && p.status === 'published' && order[p.authorId];
+  });
+  const days = {};
+  refl.forEach(function (p) { days[dayKey_(p.createdAt)] = (days[dayKey_(p.createdAt)] || 0) + 1; });
+  const dayList = Object.keys(days).sort().reverse();
+  const day = d.day === '*' ? '*' : (days[d.day] ? d.day : (dayList[0] || ''));
+  const fbs = {};
+  DB.all('Feedbacks').forEach(function (f) { fbs[f.postId] = f; });
+  const posts = {};
+  DB.all('Posts').forEach(function (p) { posts[p.id] = p; });
+  const list = refl.filter(function (p) {
+    if (day !== '*' && dayKey_(p.createdAt) !== day) return false;
+    return d.filter !== 'open' || !fbs[p.id];
+  }).sort(function (a, b) {
+    if (day === '*') return b.createdAt - a.createdAt;
+    return order[a.authorId] - order[b.authorId] || a.createdAt - b.createdAt;
+  });
+  return {
+    days: dayList.map(function (k) { return { day: k, n: days[k] }; }),
+    day: day,
+    items: list.map(function (p) {
+      const f = fbs[p.id];
+      const a = users[p.authorId] || { id: p.authorId, name: '（退会）' };
+      return {
+        id: p.id, task: p.task, body: p.body, level: p.level || '', skills: p.skills || [], createdAt: p.createdAt,
+        author: { id: a.id, name: a.name, cls: a.cls || '', number: a.number || 0 },
+        fb: f ? { body: f.body, at: f.at, seen: !!f.seenAt, nextTask: f.nextTaskId && posts[f.nextTaskId] ? posts[f.nextTaskId].task : '' } : null
+      };
+    })
+  };
+}
+
+/** 先生：1つの振り返りと、その生徒のこれまでのフィードバック */
+function fbDetail_(me, d) {
+  const p = findPost_(d.id);
+  if (!p || p.type !== 'reflection') throw new Error('振り返りが見つかりません。');
+  const users = userMap_();
+  const idx = reactionIndex_();
+  const byId = {};
+  DB.all('Posts').forEach(function (x) { byId[x.id] = x; });
+  const st = settings_();
+  const day = dayKey_(p.createdAt);
+  const sameDay = DB.all('Posts').filter(function (x) {
+    return x.authorId === p.authorId && x.unitId === p.unitId && x.status === 'published' && x.id !== p.id &&
+      (x.type === 'task' || x.type === 'reflection') && dayKey_(x.createdAt) === day;
+  }).sort(function (a, b) { return a.createdAt - b.createdAt; });
+  const all = DB.all('Feedbacks').filter(function (f) { return f.authorId === p.authorId && f.unitId === p.unitId; })
+    .sort(function (a, b) { return a.at - b.at; });
+  const cur = all.filter(function (f) { return f.postId === p.id; })[0];
+  return {
+    post: personalize_([postBase_(p, users, idx, byId)], me, st)[0],
+    sameDay: personalize_(sameDay.map(function (x) { return postBase_(x, users, idx, byId); }), me, st),
+    fb: cur ? fbView_(cur, users, byId) : null,
+    history: all.filter(function (f) { return f.postId !== p.id; }).map(function (f) { return fbView_(f, users, byId); }).filter(Boolean),
+    templates: Array.isArray(st.fbTemplates) ? st.fbTemplates : DEFAULT_FB_TEMPLATES
+  };
+}
+
+function sendFeedback_(me, d) {
+  const body = clean_(d.body);
+  if (!body) throw new Error('フィードバックを書いてください。');
+  if (body.length > FB_MAX) throw new Error('フィードバックは' + FB_MAX + '字までです。');
+  return withLock_(function () {
+    const p = findPost_(d.postId);
+    if (!p || p.type !== 'reflection' || p.status !== 'published') throw new Error('振り返りが見つかりません。');
+    const f = DB.all('Feedbacks').filter(function (x) { return x.postId === p.id; })[0];
+    if (f) {
+      f.body = body; f.byId = me.id; f.at = Date.now(); f.seenAt = 0;
+      DB.update('Feedbacks', f);
+    } else {
+      DB.insert('Feedbacks', {
+        id: newId_('f'), postId: p.id, unitId: p.unitId, groupId: p.groupId, authorId: p.authorId,
+        body: body, byId: me.id, at: Date.now(), seenAt: 0, nextTaskId: ''
+      });
+    }
+    return { ok: true };
+  });
+}
+
+function saveFbTemplates_(me, d) {
+  return withLock_(function () {
+    const list = (Array.isArray(d.list) ? d.list : []).map(function (x) { return clean_(x); }).filter(String)
+      .filter(function (x, i, arr) { return arr.indexOf(x) === i; }).slice(0, 30);
+    putSetting_('fbTemplates', list);
     return { ok: true, templates: list };
   });
 }

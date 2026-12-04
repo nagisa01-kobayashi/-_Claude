@@ -430,6 +430,8 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .missing-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .ck-ok { color: var(--c-repost); font-weight: 900; }
 .vcard { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; margin: 10px 0; }
+.fb-src { font-size: 13px; color: var(--muted); margin: 2px 0 4px; }
+.taskbar .fbbox { margin: 0 0 8px; }
 .advice { margin-top: 8px; background: var(--blue-soft); border: 1px solid var(--blue); border-radius: 12px; padding: 10px 12px; word-break: break-word; }
 .advice .k { font-size: 12px; font-weight: 800; color: var(--muted); margin-bottom: 2px; }
 .vrow { display: flex; gap: 12px; align-items: center; width: 100%; padding: 12px 4px; border-bottom: 1px solid var(--line); }
@@ -526,6 +528,7 @@ const IC = {
   star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3 6.6 7 .7-5.3 4.8 1.6 7L12 17.5 5.7 21.1l1.6-7L2 9.3l7-.7L12 2z"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 110 20 10 10 0 010-20zm0 2a8 8 0 00-6.3 12.9L16.9 5.7A8 8 0 0012 4zm6.3 3.1L7.1 18.3A8 8 0 0018.3 7.1z"/></svg>',
   tv: '<svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M2 4h20v13H2V4zm2 2v9h16V6H4zm4 13h8v2H8v-2z"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 3h16a2 2 0 012 2v11a2 2 0 01-2 2H9l-5 4v-4a2 2 0 01-2-2V5a2 2 0 012-2zm0 2v11h2v1.9L8.4 16H20V5H4zm3 3h10v2H7V8zm0 4h7v2H7v-2z"/></svg>',
   video: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5h12a2 2 0 012 2v2.4l4-2.6v10.4l-4-2.6V17a2 2 0 01-2 2H3a2 2 0 01-2-2V7a2 2 0 012-2zm0 2v10h12V7H3zm14 4.8v.4l2 1.3V10.5l-2 1.3z"/></svg>',
   users: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 4a4 4 0 110 8 4 4 0 010-8zm0 2a2 2 0 100 4 2 2 0 000-4zm8 1a3 3 0 110 6 3 3 0 010-6zm0 2a1 1 0 100 2 1 1 0 000-2zM1.5 20c.4-3.9 3.6-6.5 7.5-6.5s7.1 2.6 7.5 6.5l.1 1H1.4l.1-1zm2.3-1h10.4c-.7-2.2-2.8-3.5-5.2-3.5S4.5 16.8 3.8 19zm13.7-4.4c2.8.1 5 2 5.4 4.8l.1 1.1h-4.2v-2h1.9c-.6-1.1-1.8-1.8-3.2-1.9v-2z"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4a8 8 0 017.4 5H16v2h7V4h-2v3.3A10 10 0 002 12h2a8 8 0 018-8zm8 8a8 8 0 01-15.4 3H8v-2H1v7h2v-3.3A10 10 0 0022 12h-2z"/></svg>'
@@ -720,6 +723,7 @@ function navItems() {
       { v: 'eval', t: '評価', ic: 'clip' },
       { v: 'students', t: '生徒', ic: 'users' },
       { v: 'videos', t: '動画チェック', ic: 'video', badge: S.badges.videos || 0 },
+      { v: 'fbcheck', t: '振り返りチェック', ic: 'chat' },
       { v: 'matrix', t: 'できた技', ic: 'grid' },
       { v: 'missing', t: '提出チェック', ic: 'list' },
       { v: 'settings', t: '設定', ic: 'gear' }
@@ -727,6 +731,7 @@ function navItems() {
   }
   return [
     { v: 'home', t: 'ホーム', ic: 'home' },
+    { v: 'fb', t: 'フィードバック', ic: 'chat', badge: S.badges.fb || 0 },
     { v: 'box', t: '提出箱', ic: 'video', badge: S.badges.advice || 0 },
     { v: 'me', t: '自分のページ', ic: 'user' }
   ];
@@ -802,7 +807,7 @@ function render() {
   const v = S.view.name;
   const fn = {
     home: viewHome, profile: viewProfile, mod: viewMod, buzz: viewBuzz, eval: viewEval,
-    matrix: viewMatrix, missing: viewMissing, settings: viewSettings, students: viewStudents, box: viewBox, videos: viewVideos
+    matrix: viewMatrix, missing: viewMissing, settings: viewSettings, students: viewStudents, box: viewBox, videos: viewVideos, fb: viewFb, fbcheck: viewFbCheck
   }[v];
   (fn || viewHome)();
   renderRight();
@@ -885,7 +890,9 @@ function renderTaskBar() {
       html += '<div class="task-box"><span style="font-size:22px">🎯</span><div class="grow"><div class="k">今日の学習課題' + (mt.skills.length ? '（' + esc(mt.skills.join('・')) + '）' : '') + '</div><div class="v">' + nl(mt.task) + '</div></div>' +
         (u.active ? '<button class="btn line sm" data-act="tedit" data-id="' + mt.id + '">書き直す</button>' : '') + '</div>';
     } else if (u.active) {
-      html += '<button class="task-cta" data-act="newtask">🎯 今日の学習課題を立てよう</button>';
+      const of = openFb();
+      if (of) html += fbBox(of, true);
+      html += '<button class="task-cta" data-act="newtask">🎯 ' + (of ? 'フィードバックを読んで、今日の学習課題を立てよう' : '今日の学習課題を立てよう') + '</button>';
     }
   }
   el.innerHTML = html ? '<div class="taskbar">' + html + '</div>' : '';
@@ -1156,7 +1163,7 @@ function openCompose(opts) {
     skills: opts.edit ? opts.edit.skills.slice() : (S.skill && S.skill !== '*other' ? [S.skill] : []),
     tags: opts.edit ? opts.edit.tags.slice() : (S.tag ? [S.tag] : []),
     task: opts.edit ? opts.edit.task : '', body: opts.edit ? opts.edit.body : '',
-    note: '', prevId: opts.prevId || '',
+    note: '', prevId: opts.prevId || '', fbId: '', fb: null,
     quote: opts.quote || null, file: null, fileInfo: '', fileErr: '', target: S.groupId, err: '', busy: false,
     other: ''
   };
@@ -1168,6 +1175,7 @@ function openCompose(opts) {
     C.skills = opts.quote.skills.filter(function (s) { return !isOther(s) && flatSkills(unit()).indexOf(s) >= 0; });
   }
   if (C.type === 'reflection' && !C.editId) prefillFromTask();
+  if (C.type === 'task' && !C.editId) attachFb(opts.fbId);
   renderCompose();
 }
 /* 振り返りを書くとき、今日の学習課題を自動で入れる（書き直しもできる） */
@@ -1289,6 +1297,7 @@ function composeForm() {
       '<div class="counter" data-for="note" data-max="' + S.limits.task + '"></div></div>';
   } else if (C.type === 'task') {
     const ltk = !C.editId && !C.task ? lastTask() : '';
+    if (C.fb) html += fbBox(C.fb, false);
     html += skillPicker(true);
     html += '<div class="field"><label for="c-task">' + (S.me.teacher ? '📣 全体の学習課題' : '🎯 今日の学習課題') + '</label>' +
       '<div class="hint">' + (S.me.teacher ? 'クラス全体に出す課題です。生徒の画面のいちばん上に表示されます。' : '今日の授業で、何ができるようになりたい？ どこを意識してやってみる？') + '</div>' +
@@ -1399,7 +1408,8 @@ function sendInBackground(skills, task, body) {
   const saved = Object.assign({}, C, { busy: false, err: '' });
   const payload = {
     type: C.type, unitId: S.unitId, groupId: C.target, skills: skills, tags: C.tags.slice(),
-    task: task, body: body, quoteOf: C.quote ? C.quote.id : '', uploadToken: '', level: C.level, taskId: C.taskId
+    task: task, body: body, quoteOf: C.quote ? C.quote.id : '', uploadToken: '', level: C.level, taskId: C.taskId,
+    fbId: C.type === 'task' ? C.fbId : ''
   };
   const tmp = {
     id: 'tmp' + Date.now(), unitId: S.unitId, groupId: C.target, type: C.type, skills: skills, tags: C.tags.slice(),
@@ -1421,6 +1431,7 @@ function sendInBackground(skills, task, body) {
   };
   call('createPost', payload).then(function (r) {
     done();
+    if (payload.fbId) { S.badges.fbOpen = (S.badges.fbOpen || []).filter(function (f) { return f.id !== payload.fbId; }); forgetCache('myFeedback'); }
     toast(r.pending ? '送信しました。先生が確認したら公開されます。' : ({ tweet: 'つぶやきました！', task: S.me.teacher ? '全体の学習課題を出しました！' : '今日の学習課題を立てました！' }[wasType] || '投稿しました！'));
     S.ver = '';
     loadFeed(true);
@@ -2104,6 +2115,152 @@ async function saveTemplates(list) {
   VD.data.templates = r.templates;
 }
 
+/* =====================================================================
+   振り返りへのフィードバック（生徒）と振り返りチェック（先生）
+   ===================================================================== */
+function openFb() {
+  return (S.badges.fbOpen || []).filter(function (f) { return f.unitId === S.unitId; })[0] || null;
+}
+function attachFb(id) {
+  if (S.me.teacher) return;
+  const list = S.badges.fbOpen || [];
+  const f = id ? list.filter(function (x) { return x.id === id; })[0] || (S.fbs || {})[id] : openFb();
+  if (f && !f.nextTask) { C.fbId = f.id; C.fb = f; }
+}
+function fbBox(f, withHead) {
+  return '<div class="advice fbbox"><div class="k">💬 ' + esc(f.by ? displayName(f.by) : '先生') + 'からのフィードバック・' + stamp(f.at) + '</div>' +
+    '<div class="fb-src">' + stamp(f.post.createdAt) + 'の振り返り：🎯 ' + esc(f.post.task) + (f.post.level ? '（達成度 ' + esc(f.post.level) + '）' : '') + '</div>' +
+    nl(f.body) + '</div>';
+}
+function fbCard(f, u) {
+  let h = '<div class="vcard"><div class="label-row" style="margin:0 0 4px"><span class="state" style="color:var(--c-dekita);background:var(--c-dekita-bg)">💬 フィードバック</span>' +
+    f.post.skills.map(function (k) { return '<span class="pill">' + esc(k) + '</span>'; }).join('') +
+    '<span class="note" style="margin:0">' + stamp(f.at) + '</span></div>' +
+    '<div class="sect-lbl">📝 ' + stamp(f.post.createdAt) + 'の振り返り</div>' +
+    '<div class="task" style="font-size:14px">🎯 ' + nl(f.post.task) + (f.post.level ? ' <span class="lv ' + levelClass(f.post.level) + '">達成度 ' + esc(f.post.level) + '</span>' : '') + '</div>' +
+    '<div class="text" style="font-size:14px;color:var(--muted)">' + nl(f.post.body) + '</div>' +
+    '<div class="advice"><div class="k">💬 ' + esc(f.by ? displayName(f.by) : '先生') + 'から</div>' + nl(f.body) + '</div>';
+  if (f.nextTask) h += '<div class="btn-row" style="margin-top:8px"><span class="ck-ok">✓ 次の学習課題：' + esc(f.nextTask.task) + '</span></div>';
+  else if (u && u.active) h += '<div class="btn-row" style="margin-top:8px"><button class="btn blue sm" data-act="fbnext" data-id="' + f.id + '">🎯 これを読んで、次の学習課題を立てる</button></div>';
+  return h + '</div>';
+}
+async function viewFb() {
+  const head = '<header class="top">' + header('フィードバック', { right: unitSelect(), sub: '振り返りに、先生からフィードバックが届きます（自分と先生だけが見られます）' }) + '</header>';
+  $('#main').innerHTML = head + '<div class="loading"><div class="spinner"></div></div>';
+  await cachedCall('myFeedback', { unitId: S.unitId }, function () { return S.view.name === 'fb'; }, function (r) {
+    S.badges.fb = 0; renderNav();
+    S.fbs = {};
+    r.feedbacks.forEach(function (f) { S.fbs[f.id] = f; });
+    const u = unit();
+    let html = '<div class="page">';
+    if (!r.feedbacks.length) html += '<div class="empty"><b>まだフィードバックはありません</b>振り返りを書くと、先生がフィードバックをくれることがあります。届いたら、それを読んで次の学習課題を立てよう。</div>';
+    else html += r.feedbacks.map(function (f) { return fbCard(f, u); }).join('');
+    $('#main').innerHTML = head + html + '</div>';
+  }, function (e) { toast(errMsg(e), true); });
+}
+function fbDayLabel(k) {
+  const p = k.split('-');
+  const d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  return Number(p[1]) + '/' + Number(p[2]) + '（' + '日月火水木金土'[d.getDay()] + '）';
+}
+async function viewFbCheck() {
+  const filter = S.view.ff || 'open';
+  const headBase = function (r) {
+    const days = r ? r.days : [];
+    const sel = '<select class="in" data-change="fbday" style="max-width:190px;padding:8px 12px;border-radius:999px">' +
+      days.map(function (x) { return '<option value="' + x.day + '"' + (r.day === x.day ? ' selected' : '') + '>' + fbDayLabel(x.day) + '・' + x.n + '件</option>'; }).join('') +
+      '<option value="*"' + (r && r.day === '*' ? ' selected' : '') + '>すべての日</option></select>';
+    return '<header class="top">' + header('振り返りチェック', { right: unitSelect() }) + '<div class="grp-row">' + groupSeg() + '</div>' +
+      '<div class="grp-row">' + (r ? sel : '') +
+      '<div class="seg" style="margin-left:auto"><button class="' + (filter === 'open' ? 'on' : '') + '" data-act="ffilter" data-f="open">未送信</button>' +
+      '<button class="' + (filter === 'all' ? 'on' : '') + '" data-act="ffilter" data-f="all">すべて</button></div></div></header>';
+  };
+  $('#main').innerHTML = headBase(null) + '<div class="loading"><div class="spinner"></div></div>';
+  await cachedCall('fbQueue', { groupId: S.groupId, unitId: S.unitId, day: S.view.fd || '', filter: filter }, function () { return S.view.name === 'fbcheck'; }, function (r) {
+    S.fqueue = r.items;
+    let html = '<div class="page">';
+    if (!r.days.length) html += '<div class="empty"><b>まだ振り返りがありません</b></div>';
+    else if (!r.items.length) html += '<div class="empty"><b>🎉 この日の振り返りには、全員にフィードバックを送りました</b>「すべて」で、送った内容を見直せます。</div>';
+    else {
+      html += '<p class="note">押すと、振り返りを読みながらフィードバックを送れます。フィードバックは、その生徒と先生だけが見られます。生徒は、それを読んで次の学習課題を立てます。</p>' + r.items.map(function (x) {
+        return '<button class="vrow" data-act="fopen" data-id="' + x.id + '">' + avatar({ id: x.author.id, name: x.author.name }) +
+          '<div class="pbody" style="text-align:left"><div class="phead"><span class="name">' + esc(x.author.name) + '</span><span class="meta">' + esc(clsNo(x.author)) + ' · ' + stamp(x.createdAt) + '</span></div>' +
+          '<div class="label-row">' + (x.level ? '<span class="lv ' + levelClass(x.level) + '">達成度 ' + esc(x.level) + '</span>' : '') +
+          (x.fb ? '<span class="ck-ok">✓ 送信済み' + (x.fb.seen ? '・既読' : '') + '</span>' : '<span class="ck-no">未送信</span>') +
+          (x.fb && x.fb.nextTask ? '<span class="state" style="color:var(--blue);background:var(--blue-soft)">🎯 次の課題を立てた</span>' : '') + '</div>' +
+          '<div class="text" style="font-size:14px">🎯 ' + esc(x.task) + '</div>' +
+          '<div class="text" style="font-size:14px;color:var(--muted)">' + esc(x.body.length > 70 ? x.body.slice(0, 70) + '…' : x.body) + '</div></div><span style="color:var(--muted);font-size:22px">›</span></button>';
+      }).join('');
+    }
+    $('#main').innerHTML = headBase(r) + html + '</div>';
+  }, function (e) { toast(errMsg(e), true); });
+}
+let FD = null;
+async function openFbDetail(id) {
+  FD = { id: id, data: null, text: '', busy: false, editTpl: false };
+  showModal('<div class="sheet-head"><button class="icon-btn" data-act="close">' + IC.close + '</button><h2>振り返りチェック</h2></div><div class="loading"><div class="spinner"></div></div>', { wide: true });
+  try {
+    const r = await call('fbDetail', { id: id });
+    if (!FD || FD.id !== id) return;
+    FD.data = r; FD.text = r.fb ? r.fb.body : '';
+    renderFbDetail();
+  } catch (e) { closeModal(); toast(errMsg(e), true); }
+}
+function renderFbDetail() {
+  const r = FD.data, p = r.post;
+  const q = S.fqueue || [];
+  const i = q.findIndex(function (x) { return x.id === p.id; });
+  const tpl = r.templates || [];
+  const hist = r.history.length ? r.history.map(function (f) {
+    return '<div class="vcard"><div class="note" style="margin:0 0 4px">' + stamp(f.post.createdAt) + 'の振り返り：🎯 ' + esc(f.post.task) + (f.post.level ? '（' + esc(f.post.level) + '）' : '') + '</div>' +
+      '<div class="advice" style="margin-top:4px"><div class="k">💬 ' + esc(f.by ? displayName(f.by) : '先生') + '・' + stamp(f.at) + '</div>' + nl(f.body) + '</div>' +
+      (f.nextTask ? '<div class="text" style="font-size:14px;margin-top:6px">→ 🎯 次の学習課題：' + esc(f.nextTask.task) + '</div>' : '<div class="note" style="margin:6px 0 0">まだ次の学習課題につなげていません</div>') + '</div>';
+  }).join('') : '<p class="note">この単元で、前に送ったフィードバックはありません。</p>';
+  const same = r.sameDay.length ? r.sameDay.map(function (x) { return card(x, { static: true, showType: true }); }).join('') : '';
+  const html = '<div class="sheet-head"><button class="icon-btn" data-act="close">' + IC.close + '</button><h2>' + esc(q[i] && q[i].author ? clsNo(q[i].author) : (p.author.cls || '')) + ' ' + esc(p.author.name) + 'の振り返り</h2>' +
+    '<button class="btn line sm" data-act="fnav" data-d="-1"' + (i <= 0 ? ' disabled' : '') + '>← 前</button><button class="btn line sm" data-act="fnav" data-d="1"' + (i < 0 || i >= q.length - 1 ? ' disabled' : '') + '>次 →</button></div>' +
+    '<div class="sheet-body"><div class="ev-layout"><div style="min-width:0">' +
+      card(p, { static: true, showType: true }).replace('class="post ', 'class="post hl ') +
+      (same ? '<div class="mat-h">同じ日の学習課題・振り返り</div>' + same : '') +
+      '<div class="mat-h">これまでのフィードバックと、次の学習課題</div>' + hist +
+    '</div><div class="ev-form">' +
+      '<div class="k">💬 フィードバック</div><div class="rb">この生徒と先生だけが見られます。生徒は、これを読んで次の学習課題を立てます。</div>' +
+      (r.fb ? '<div class="note" style="margin:4px 0">' + stamp(r.fb.at) + 'に送信済み' + (r.fb.seen ? '・既読' : '') + (r.fb.nextTask ? '・🎯 次の課題「' + esc(r.fb.nextTask.task) + '」' : '') + '</div>' : '') +
+      '<textarea class="ta" data-input="fbtext" rows="6" style="min-height:120px" placeholder="例）なぜそう思ったのかな？ 次は、どこをどうしてみる？">' + esc(FD.text) + '</textarea>' +
+      '<div class="counter" style="text-align:right">' + FD.text.length + '/400</div>' +
+      '<div class="k" style="display:flex;align-items:center;gap:6px">定型文（問い返し）<button class="btn line sm" style="margin-left:auto" data-act="ftplEdit">' + (FD.editTpl ? '閉じる' : '編集') + '</button></div>' +
+      (FD.editTpl
+        ? '<textarea class="ta" id="ftpl-text" rows="6" placeholder="1行に1つずつ書きます">' + esc(tpl.join('\n')) + '</textarea><button class="btn line sm" style="margin-top:6px" data-act="ftplSave">定型文を保存</button>'
+        : (tpl.length ? '<div class="pick-chips">' + tpl.map(function (t, k) { return '<button class="chip" style="font-size:13px;text-align:left;white-space:normal;max-width:100%;flex:1 1 auto;border-radius:14px" data-act="ftplIns" data-k="' + k + '">' + esc(t) + '</button>'; }).join('') + '</div>' : '<p class="note">まだありません。「編集」で登録できます。</p>') +
+          '<button class="btn line sm" style="margin-top:6px" data-act="ftplAdd">＋ いま書いた文を定型文に登録</button>') +
+      '<button class="btn blue lg" style="margin-top:12px" data-act="fsend"' + (FD.busy ? ' disabled' : '') + '>' + (FD.busy ? '送信中…' : (r.fb ? 'フィードバックを直して送る' : 'フィードバックを送る')) + '</button>' +
+      '<button class="btn line lg" style="margin-top:8px" data-act="fsendnext"' + (FD.busy || i < 0 || i >= q.length - 1 ? ' disabled' : '') + '>送って次の振り返りへ</button>' +
+    '</div></div></div>';
+  showModal(html, { wide: true, keep: true });
+}
+async function sendFb(next) {
+  if (!FD || FD.busy) return;
+  const text = FD.text.trim();
+  if (!text) { toast('フィードバックを書いてください', true); return; }
+  if (text.length > 400) { toast('フィードバックは400字までです', true); return; }
+  FD.busy = true; renderFbDetail();
+  try {
+    await call('sendFeedback', { postId: FD.id, body: text });
+    toast('フィードバックを送りました');
+    forgetCache('fbQueue');
+    const q = S.fqueue || [];
+    const i = q.findIndex(function (x) { return x.id === FD.id; });
+    if (q[i]) q[i].fb = { body: text, at: Date.now(), seen: false, nextTask: q[i].fb ? q[i].fb.nextTask : '' };
+    FD.busy = false;
+    if (next && q[i + 1]) openFbDetail(q[i + 1].id);
+    else { closeModal(); if (S.view.name === 'fbcheck') viewFbCheck(); }
+  } catch (e) { FD.busy = false; renderFbDetail(); toast(errMsg(e), true); }
+}
+async function saveFbTemplates(list) {
+  const r = await call('saveFbTemplates', { list: list });
+  FD.data.templates = r.templates;
+}
+
 /* ---------- 先生：生徒一覧（名簿から生徒のページを開く） ---------- */
 async function viewStudents() {
   const head = '<header class="top">' + header('生徒', { right: unitSelect(), sub: '名前を押すと、その生徒のページが開きます' }) +
@@ -2453,7 +2610,7 @@ document.addEventListener('click', async function (ev) {
     case 'rp': { const p = S.posts[d('id')]; if (p) repostMenu(p); return; }
     case 'reload': render(); return;
     /* 投稿フォーム */
-    case 'ctype': C.type = d('type'); C.step = 'form'; if (C.type === 'reflection' && !C.task) prefillFromTask(); renderCompose(); return;
+    case 'ctype': C.type = d('type'); C.step = 'form'; if (C.type === 'reflection' && !C.task) prefillFromTask(); if (C.type === 'task' && !C.editId) attachFb(); renderCompose(); return;
     case 'clevel': C.level = d('v'); renderCompose(); return;
     case 'cnext': C.task = lastNext(); renderCompose(); return;
     case 'cins': {
@@ -2480,6 +2637,23 @@ document.addEventListener('click', async function (ev) {
     case 'vloop': { VD.loop = !VD.loop; const v3 = playerEl(); if (v3) v3.loop = VD.loop; const t = v3 ? v3.currentTime : 0; VD.t = t; renderVideo(); return; }
     case 'vnav': { const q = S.vqueue || []; const i = q.findIndex(function (x) { return x.id === VD.id; }); const n = q[i + Number(d('d'))]; if (n) openVideo(n.id); return; }
     case 'vsend': sendAdvice(false); return;
+    case 'fbnext': openCompose({ type: 'task', fbId: d('id') }); return;
+    case 'ffilter': S.view.ff = d('f'); viewFbCheck(); return;
+    case 'fopen': openFbDetail(d('id')); return;
+    case 'fnav': { const q = S.fqueue || []; const i = q.findIndex(function (x) { return x.id === FD.id; }); const n = q[i + Number(d('d'))]; if (n) openFbDetail(n.id); return; }
+    case 'fsend': sendFb(false); return;
+    case 'fsendnext': sendFb(true); return;
+    case 'ftplIns': { const t = FD.data.templates[Number(d('k'))]; FD.text = FD.text.trim() ? FD.text.trim() + '\n' + t : t; renderFbDetail(); return; }
+    case 'ftplEdit': FD.editTpl = !FD.editTpl; renderFbDetail(); return;
+    case 'ftplSave': {
+      try { await saveFbTemplates($('#ftpl-text').value.split(/\r?\n/)); FD.editTpl = false; renderFbDetail(); toast('定型文を保存しました'); } catch (e) { toast(errMsg(e), true); }
+      return;
+    }
+    case 'ftplAdd': {
+      if (!FD.text.trim()) { toast('先にフィードバックの欄に文を書いてください', true); return; }
+      try { await saveFbTemplates((FD.data.templates || []).concat([FD.text.trim()])); renderFbDetail(); toast('定型文に登録しました'); } catch (e) { toast(errMsg(e), true); }
+      return;
+    }
     case 'vsendnext': sendAdvice(true); return;
     case 'tplIns': { const t = VD.data.templates[Number(d('k'))]; VD.advice = VD.advice.trim() ? VD.advice.trim() + '\n' + t : t; renderVideo(); return; }
     case 'tplEdit': VD.editTpl = !VD.editTpl; renderVideo(); return;
@@ -2694,6 +2868,7 @@ document.addEventListener('input', function (ev) {
   if (!k) return;
   if (k === 'evmemo') { if (EV && EV.form) EV.form.memo = el.value; return; }
   if (k === 'vadvice') { if (VD) VD.advice = el.value; return; }
+  if (k === 'fbtext') { if (FD) { FD.text = el.value; const c = el.parentNode.querySelector('.counter'); if (c) c.textContent = el.value.length + '/400'; } return; }
   if (k === 'stuq') { S.view.q = el.value; renderStudentList(); return; }
   if (k === 'gcode') { if (G) G.code = el.value; return; }
   if (!C) return;
@@ -2707,6 +2882,7 @@ document.addEventListener('change', async function (ev) {
   if (el.classList && el.classList.contains('u-mem')) { updateMemCounts(); return; }
   const k = el.getAttribute && el.getAttribute('data-change');
   if (!k) return;
+  if (k === 'fbday') { S.view.fd = el.value; viewFbCheck(); return; }
   if (k === 'unit') {
     S.unitId = el.value; store.set('unit', S.unitId);
     S.feed = null; S.ver = ''; S.limit = 150; S.cutoff = 0; S.skill = ''; S.tag = '';
